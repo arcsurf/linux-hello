@@ -1,0 +1,79 @@
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            third_party
+            build/opencv-${{ matrix.arch }}
+          key: deps-${{ matrix.arch }}-${{ hashFiles('scripts/fetch-deps.sh', 'scripts/build-opencv.sh', 'packaging/Containerfile.build') }}
+      - run: scripts/fetch-deps.sh
+      - run: docker build -t build -f packaging/Containerfile.build packaging
+      - name: Compile and package
+        run: |
+          docker run --rm -v "$PWD:/src" build bash -ec '
+            git config --global --add safe.directory /src 2>/dev/null || true
+            /src/scripts/package.sh
+            /src/scripts/compile.sh build/test -DLH_TESTING=ON
+            /src/build/test/unit'
+          sudo chown -R "$USER" build dist third_party
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.arch }}
+          path: dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-build-${{ matrix.arch }}
+          path: |
+            build/test/linux-hello
+            build/test/linux-hellod
+
+  test:
+    needs: package
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["fedora:45", "fedora:44", "almalinux:9", "almalinux:10", "debian:12", "debian:13",
+                "ubuntu:22.04", "ubuntu:24.04", "ubuntu:26.04", "opensuse/tumbleweed", "archlinux:latest"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: packages-x86_64, path: dist }
+      - uses: actions/download-artifact@v4
+        with: { name: test-build-x86_64, path: build/test }
+      - uses: actions/cache@v4
+        with: { path: faces, key: faces-1 }
+      - run: chmod +x build/test/* && tests/fetch-faces.sh faces
+      - run: tests/run-distros.sh "$PWD/faces" "${{ matrix.image }}"
+
+  release:
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: packages-*, path: dist, merge-multiple: true }
+      - run: cd dist && sha256sum -- *.rpm *.deb *.tar.gz > SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "linux-hello $GITHUB_REF_NAME" --generate-notes dist/*
+        env:
+          GH_TOKEN: ${{ github.token }}
