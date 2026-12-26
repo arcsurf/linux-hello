@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Linux Hello
+GenericName=Face sign-in
+GenericName[es]=Inicio con la cara
+Comment=Sign in with your face using an infrared camera
+Comment[es]=Inicia sesión con tu cara usando una cámara infrarroja
+Exec=linux-hello-gui
+Icon=io.github.arcsurf.LinuxHello
+Categories=Settings;Security;
+Keywords=face;hello;camera;login;cara;biometría;
+StartupNotify=true

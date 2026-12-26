@@ -1,0 +1,335 @@
+#!/usr/bin/python3
+"""Graphical settings for linux-hello. All the work is done by the CLI."""
+import base64
+import locale
+import os
+import sys
+import time
+
+import gi
+
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
+
+APP_ID = "io.github.arcsurf.LinuxHello"
+CLI = "/usr/bin/linux-hello"
+
+ES = {
+    "Face sign-in": "Inicio con la cara",
+    "Camera": "Cámara",
+    "Your faces": "Tus caras",
+    "Use your face for": "Usar la cara para",
+    "Looking for cameras…": "Buscando cámaras…",
+    "No infrared camera found": "No se encontró ninguna cámara infrarroja",
+    "The linux-hello service is not running": "El servicio linux-hello no está activo",
+    "No faces yet": "Todavía no hay caras",
+    "Add a face": "Añadir una cara",
+    "Try it": "Probar",
+    "Remove": "Eliminar",
+    "Cancel": "Cancelar",
+    "Close": "Cerrar",
+    "Commands with sudo": "Comandos con sudo",
+    "Administrator prompts": "Avisos de administrador",
+    "Unlocking the screen": "Desbloquear la pantalla",
+    "Signing in": "Iniciar sesión",
+    "The password keyring (KWallet, GNOME) will still ask for the password.":
+        "El llavero de contraseñas (KWallet, GNOME) seguirá pidiendo la contraseña.",
+    "Look at the camera…": "Mira a la cámara…",
+    "It is you!": "¡Eres tú!",
+    "Look at the camera and move your head slowly": "Mira a la cámara y mueve la cabeza despacio",
+    "Your face is ready": "Tu cara está lista",
+    "Waiting for authorization…": "Esperando autorización…",
+    "Not authorized": "Sin autorización",
+    "no-face": "No se ve ninguna cara",
+    "too-far": "Acércate un poco",
+    "not-facing": "Mira de frente",
+    "not-live": "La luz infrarroja no llega a tu cara",
+    "multiple-faces": "Solo puede verse a una persona",
+    "different-face": "Parece otra persona",
+    "not-recognized": "Cara no reconocida",
+    "not-enrolled": "Primero añade una cara",
+    "no-camera": "No hay cámara compatible",
+    "camera-busy": "Otro programa está usando la cámara",
+    "locked-out": "Demasiados intentos; espera un momento",
+    "timeout": "Se acabó el tiempo",
+    "Something went wrong": "Algo salió mal",
+}
+EN = {
+    "no-face": "No face in view",
+    "too-far": "Come a little closer",
+    "not-facing": "Look straight at the camera",
+    "not-live": "The infrared light does not reach your face",
+    "multiple-faces": "Only one person may be in view",
+    "different-face": "That looks like somebody else",
+    "not-recognized": "Face not recognised",
+    "not-enrolled": "Add a face first",
+    "no-camera": "No compatible camera",
+    "camera-busy": "Another program is using the camera",
+    "locked-out": "Too many attempts; wait a moment",
+    "timeout": "Time ran out",
+}
+
+try:
+    locale.setlocale(locale.LC_ALL, "")
+except locale.Error:
+    pass
+SPANISH = (locale.getlocale(locale.LC_MESSAGES)[0] or "").startswith("es")
+
+
+def _(text):
+    return ES.get(text, text) if SPANISH else EN.get(text, text)
+
+
+class Command:
+    """Runs the CLI in raw mode and reports each line, then the exit status."""
+
+    def __init__(self, args, on_line, on_done, admin=False):
+        argv = (["pkexec"] if admin else []) + [CLI, "--raw", *args]
+        self.on_line, self.on_done = on_line, on_done
+        self.cancelled = False
+        self.process = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDOUT_PIPE)
+        self.pipe = self.process.get_stdout_pipe()
+        self.stream = Gio.DataInputStream.new(self.pipe)
+        self._next()
+
+    def _next(self):
+        self.stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self._line)
+
+    def _line(self, stream, result):
+        try:
+            data, _length = stream.read_line_finish(result)
+        except GLib.Error:
+            data = None
+        if not data:  # end of output; the CLI never prints empty lines
+            if self.cancelled:
+                self.pipe.close(None)
+            self.process.wait_async(None, self._exit)
+            return
+        if self.cancelled:
+            # The command runs as root and cannot be signalled from here;
+            # closing the pipe ends it, and the service frees the camera.
+            self.pipe.close(None)
+            return
+        self.on_line(data.decode("utf-8", "replace"))
+        self._next()
+
+    def _exit(self, process, result):
+        try:
+            process.wait_finish(result)
+        except GLib.Error:
+            pass
+        if not self.cancelled:
+            self.on_done(process.get_exit_status() if process.get_if_exited() else -1)
+
+    def cancel(self):
+        self.cancelled = True
+
+
+def label(text, *classes, **props):
+    widget = Gtk.Label(label=text, xalign=0, wrap=True, **props)
+    for name in classes:
+        widget.add_css_class(name)
+    return widget
+
+
+class EnrollWindow(Gtk.Window):
+    def __init__(self, parent, on_finished):
+        super().__init__(title=_("Add a face"), transient_for=parent, modal=True, resizable=False)
+        self.on_finished = on_finished
+        self.error = None
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(box, f"set_margin_{side}")(24)
+        self.picture = Gtk.Picture()
+        self.picture.set_size_request(400, 300)
+        self.picture.add_css_class("preview")
+        self.picture.set_overflow(Gtk.Overflow.HIDDEN)
+        self.message = label(_("Waiting for authorization…"), "title-4", justify=Gtk.Justification.CENTER)
+        self.message.set_xalign(0.5)
+        self.progress = Gtk.ProgressBar()
+        self.button = Gtk.Button(label=_("Cancel"), halign=Gtk.Align.CENTER)
+        self.button.connect("clicked", lambda *_args: self.close())
+        for widget in (self.picture, self.message, self.progress, self.button):
+            box.append(widget)
+        self.set_child(box)
+        self.connect("close-request", self._closed)
+        name = time.strftime("%x")
+        self.command = Command(["enroll", "--preview", "--label", name], self._line, self._done, admin=True)
+
+    def _line(self, line):
+        kind, _sep, rest = line.partition(" ")
+        if kind == "FRAME":
+            try:
+                data = GLib.Bytes.new(base64.b64decode(rest))
+                self.picture.set_paintable(Gdk.Texture.new_from_bytes(data))
+            except (ValueError, GLib.Error):
+                pass
+        elif kind == "PROGRESS":
+            done, total = (int(n) for n in rest.split())
+            self.progress.set_fraction(done / total)
+            self.message.set_label(_("Look at the camera and move your head slowly"))
+        elif kind == "INFO":
+            self.message.set_label(_(rest))
+        elif kind == "ERR":
+            self.error = rest
+
+    def _done(self, status):
+        if status == 0:
+            self.progress.set_fraction(1)
+            self.message.set_label(_("Your face is ready"))
+        elif self.error:
+            known = self.error in EN
+            self.message.set_label(_(self.error) if known else _("Something went wrong"))
+        else:
+            self.message.set_label(_("Not authorized"))
+        self.button.set_label(_("Close"))
+        self.on_finished()
+
+    def _closed(self, *_args):
+        self.command.cancel()
+        return False
+
+
+class MainWindow(Gtk.ApplicationWindow):
+    TARGETS = (("lock", "Unlocking the screen"), ("sudo", "Commands with sudo"),
+               ("polkit", "Administrator prompts"), ("login", "Signing in"))
+
+    def __init__(self, app):
+        super().__init__(application=app, title=_("Face sign-in"), default_width=480, default_height=640)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(box, f"set_margin_{side}")(24)
+        scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, child=box)
+        self.set_child(scroller)
+
+        box.append(label(_("Camera"), "heading"))
+        self.camera = label(_("Looking for cameras…"))
+        box.append(self.camera)
+
+        box.append(label(_("Your faces"), "heading"))
+        self.faces = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self.faces.add_css_class("frame")
+        box.append(self.faces)
+        buttons = Gtk.Box(spacing=8)
+        self.add = Gtk.Button(label=_("Add a face"))
+        self.add.add_css_class("suggested-action")
+        self.add.connect("clicked", self._add)
+        self.verify = Gtk.Button(label=_("Try it"))
+        self.verify.connect("clicked", self._verify)
+        self.result = label("", hexpand=True)
+        for widget in (self.add, self.verify, self.result):
+            buttons.append(widget)
+        box.append(buttons)
+
+        box.append(label(_("Use your face for"), "heading"))
+        self.switches = {}
+        targets = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        targets.add_css_class("frame")
+        for key, text in self.TARGETS:
+            switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+            switch.handler = switch.connect("state-set", self._toggle, key)
+            targets.append(self._row(label(_(text), hexpand=True), switch))
+            self.switches[key] = switch
+        box.append(targets)
+        box.append(label(_("The password keyring (KWallet, GNOME) will still ask for the password."), "dim-label"))
+        self.refresh()
+
+    @staticmethod
+    def _row(*widgets):
+        row = Gtk.Box(spacing=12)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(row, f"set_margin_{side}")(10)
+        for widget in widgets:
+            row.append(widget)
+        return Gtk.ListBoxRow(child=row, activatable=False)
+
+    def refresh(self):
+        cameras, faces = [], []
+
+        def device(line):
+            parts = line.split(" ", 5)
+            if parts[0] == "DEVICE" and parts[2] == "ir":
+                cameras.append(parts[5])
+
+        def devices_done(status):
+            self.camera.set_label("\n".join(cameras) if cameras else
+                                  _("The linux-hello service is not running") if status == 3 else
+                                  _("No infrared camera found"))
+
+        def face(line):
+            parts = line.split(" ", 4)
+            if parts[0] == "FACE":
+                faces.append((parts[1], int(parts[2]), parts[4] if len(parts) > 4 else ""))
+
+        def faces_done(_status):
+            while (row := self.faces.get_row_at_index(0)) is not None:
+                self.faces.remove(row)
+            for number, created, text in faces:
+                when = time.strftime("%x %H:%M", time.localtime(created))
+                button = Gtk.Button(label=_("Remove"))
+                button.connect("clicked", self._remove, number)
+                self.faces.append(self._row(label(f"{number}. {text or when}", hexpand=True), button))
+            if not faces:
+                self.faces.append(self._row(label(_("No faces yet"), "dim-label")))
+            self.verify.set_sensitive(bool(faces))
+
+        def target(line):
+            _kind, key, state = line.split()
+            switch = self.switches[key]
+            switch.handler_block(switch.handler)
+            switch.set_sensitive(state != "none")
+            switch.set_active(state == "on")
+            switch.set_state(state == "on")
+            switch.handler_unblock(switch.handler)
+
+        Command(["devices"], device, devices_done)
+        Command(["list"], face, faces_done)
+        Command(["targets"], target, lambda _status: None)
+
+    def _add(self, _button):
+        EnrollWindow(self, self.refresh).present()
+
+    def _remove(self, _button, number):
+        Command(["remove", number], lambda _line: None, lambda _status: self.refresh(), admin=True)
+
+    def _toggle(self, _switch, active, key):
+        Command(["enable" if active else "disable", key], lambda _line: None,
+                lambda _status: self.refresh(), admin=True)
+        return True  # the switch moves once the change is confirmed
+
+    def _verify(self, button):
+        button.set_sensitive(False)
+        self.result.set_label(_("Look at the camera…"))
+        errors = []
+
+        def line(text):
+            if text.startswith("ERR "):
+                errors.append(text[4:])
+
+        def done(status):
+            button.set_sensitive(True)
+            code = errors[0] if errors else ""
+            self.result.set_label(_("It is you!") if status == 0 else
+                                  _(code) if code in EN else _("Something went wrong"))
+
+        Command(["verify"], line, done)
+
+
+def activate(app):
+    window = app.get_active_window()
+    if window is None:
+        css = Gtk.CssProvider()
+        css.load_from_data(b".preview { border-radius: 16px; background: black; }")
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css,
+                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        window = MainWindow(app)
+    window.present()
+
+
+if __name__ == "__main__":
+    if not os.access(CLI, os.X_OK):
+        sys.exit(f"{CLI} is not installed")
+    application = Gtk.Application(application_id=APP_ID)
+    application.connect("activate", activate)
+    sys.exit(application.run(sys.argv))

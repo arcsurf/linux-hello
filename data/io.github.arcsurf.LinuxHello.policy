@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>linux-hello</vendor>
+  <icon_name>io.github.arcsurf.LinuxHello</icon_name>
+  <action id="io.github.arcsurf.LinuxHello.manage">
+    <description>Change face sign-in settings</description>
+    <description xml:lang="es">Cambiar la configuración del inicio con la cara</description>
+    <message>Authentication is required to change face sign-in settings</message>
+    <message xml:lang="es">Hace falta autenticarse para cambiar el inicio con la cara</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/linux-hello</annotate>
+  </action>
+</policyconfig>
