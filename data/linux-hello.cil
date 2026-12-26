@@ -1,0 +1,11 @@
+; Lets the login programs that SELinux confines talk to linux-hellod.
+; Each block is optional because the types differ between distributions.
+(optional linux_hello_xdm
+    (allow xdm_t unconfined_service_t (unix_stream_socket (connectto)))
+    (allow xdm_t var_run_t (sock_file (getattr open write append))))
+(optional linux_hello_polkit
+    (allow policykit_auth_t unconfined_service_t (unix_stream_socket (connectto)))
+    (allow policykit_auth_t var_run_t (sock_file (getattr open write append))))
+(optional linux_hello_login
+    (allow local_login_t unconfined_service_t (unix_stream_socket (connectto)))
+    (allow local_login_t var_run_t (sock_file (getattr open write append))))

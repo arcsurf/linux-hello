@@ -1,0 +1,38 @@
+[Unit]
+Description=linux-hello face recognition service
+Requires=linux-hello.socket
+After=linux-hello.socket
+
+[Service]
+ExecStart=/usr/libexec/linux-hellod
+StateDirectory=linux-hello
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+
+# Only the camera, the face data and the socket are reachable.
+DevicePolicy=closed
+DeviceAllow=char-video4linux rw
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+MemoryMax=1G
