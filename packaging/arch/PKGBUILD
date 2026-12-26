@@ -1,0 +1,19 @@
+# Repackages the portable release archive. Put it next to this file.
+pkgname=linux-hello
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Sign in with your face using a Windows Hello infrared camera"
+arch=(x86_64 aarch64)
+url="https://github.com/arcsurf/linux-hello"
+license=(MIT Apache-2.0)
+depends=(pam systemd)
+optdepends=('python-gobject: graphical settings' 'gtk4: graphical settings' 'polkit: graphical settings')
+backup=(etc/linux-hello/config.ini)
+options=(!strip !debug)
+install=linux-hello.install
+source=("linux-hello-$pkgver-$CARCH.tar.gz")
+sha256sums=(SKIP)
+
+package() {
+    cp -a "$srcdir/linux-hello-$pkgver-$CARCH/." "$pkgdir/"
+}

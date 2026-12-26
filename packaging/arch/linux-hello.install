@@ -1,0 +1,4 @@
+post_install() { /usr/share/linux-hello/setup.sh install; }
+post_upgrade() { /usr/share/linux-hello/setup.sh upgrade; }
+pre_remove() { /usr/share/linux-hello/setup.sh remove; }
+post_remove() { rm -rf /var/lib/linux-hello; }
