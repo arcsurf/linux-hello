@@ -23,6 +23,9 @@ Requires:       polkit
 Requires:       (python3-gobject or python313-gobject or python314-gobject)
 Requires:       (gtk4 or typelib(Gtk) = 4.0)
 Requires:       (gobject-introspection or typelib(cairo) = 1.0)
+# openSUSE splits the introspection data from the library.
+Requires:       (typelib(Gtk) = 4.0 if openSUSE-release)
+Requires:       (typelib(cairo) = 1.0 if openSUSE-release)
 
 %description gui
 Window to add faces, try them and choose where face sign-in is used.

@@ -52,6 +52,6 @@ kill "$pid"; wait "$pid" 2>/dev/null; pid=
 quiet runuser -u builder -- bash /src/install.sh --uninstall
 [[ ! -e /usr/bin/linux-hello && ! -e /var/lib/linux-hello ]] || fail "leftovers"
 grep -rl pam_linux_hello /etc/pam.d && fail "PAM still changed"
-if [[ -f /tmp/sudo.before ]]; then cmp /tmp/sudo.before /etc/pam.d/sudo || fail "sudo PAM file differs"
+if [[ -f /tmp/sudo.before ]]; then [[ $(</tmp/sudo.before) == "$(</etc/pam.d/sudo)" ]] || fail "sudo PAM file differs"
 else [[ ! -e /etc/pam.d/sudo ]] || fail "copied PAM file left behind"; fi
 echo "PASS $PRETTY_NAME"

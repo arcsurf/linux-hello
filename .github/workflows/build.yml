@@ -62,6 +62,9 @@ jobs:
       - uses: actions/cache@v4
         with: { path: faces, key: faces-1 }
       - run: chmod +x build/test/* && tests/fetch-faces.sh faces
+      # The runner's AppArmor profile for unix_chkpwd also catches the one
+      # inside RHEL containers and breaks sudo there.
+      - run: if [ -e /etc/apparmor.d/unix-chkpwd ]; then sudo apparmor_parser -R /etc/apparmor.d/unix-chkpwd; fi
       - run: tests/run-distros.sh "$PWD/faces" "${{ matrix.image }}"
 
   release:
