@@ -1,0 +1,7 @@
+# Oldest supported glibc (2.34), so one binary runs on every supported distro.
+FROM docker.io/library/almalinux:9
+RUN dnf -y install 'dnf-command(config-manager)' epel-release \
+ && dnf config-manager --set-enabled crb \
+ && dnf -y install gcc gcc-c++ libstdc++-static cmake ninja-build pam-devel rpm-build \
+      systemd-rpm-macros dpkg fakeroot tar gzip xz desktop-file-utils findutils \
+ && dnf clean all
